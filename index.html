@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>コード進行 ビジュアライザー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  .key-btn { transition: transform 0.1s; }
+  .key-btn.active { transform: scale(0.95); filter: brightness(0.8); }
+</style>
+</head>
+<body class="bg-gray-900 min-h-screen text-white">
+<div class="max-w-4xl mx-auto p-4">
+  <h1 class="text-3xl font-bold text-center text-yellow-300 mb-1">🎹 コード進行 ビジュアライザー</h1>
+  <p class="text-center text-gray-400 mb-4 text-sm">コード進行をピアノロールで表示 & Web Audio APIで再生</p>
+
+  <!-- コントロール -->
+  <div class="bg-gray-800 rounded-2xl p-4 mb-4">
+    <div class="flex flex-wrap gap-3 items-end mb-3">
+      <div>
+        <label class="text-xs text-gray-400 block mb-1">キー</label>
+        <select id="keySelect" onchange="updateChords()" class="bg-gray-700 text-white rounded-lg px-3 py-2 text-sm border border-gray-600">
+          <option value="C">C</option><option value="D">D</option><option value="E">E</option>
+          <option value="F">F</option><option value="G">G</option><option value="A">A</option><option value="B">B</option>
+        </select>
+      </div>
+      <div>
+        <label class="text-xs text-gray-400 block mb-1">スケール</label>
+        <select id="scaleSelect" onchange="updateChords()" class="bg-gray-700 text-white rounded-lg px-3 py-2 text-sm border border-gray-600">
+          <option value="major">長調（メジャー）</option>
+          <option value="minor">短調（マイナー）</option>
+          <option value="dorian">ドリアン</option>
+          <option value="mixolydian">ミクソリディアン</option>
+        </select>
+      </div>
+      <div>
+        <label class="text-xs text-gray-400 block mb-1">テンポ</label>
+        <input type="range" id="tempoRange" min="40" max="180" value="90" oninput="updateTempo()" class="w-24">
+        <span id="tempoLabel" class="text-xs text-yellow-300 ml-1">90 BPM</span>
+      </div>
+      <div>
+        <label class="text-xs text-gray-400 block mb-1">波形</label>
+        <select id="waveform" class="bg-gray-700 text-white rounded-lg px-3 py-2 text-sm border border-gray-600">
+          <option value="triangle">トライアングル</option>
+          <option value="sine">サイン</option>
+          <option value="square">スクエア</option>
+          <option value="sawtooth">ノコギリ波</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- プリセット -->
+    <div>
+      <div class="text-xs text-gray-400 mb-2">プリセット進行</div>
+      <div class="flex flex-wrap gap-2">
+        <button onclick="loadPreset('canon')" class="px-3 py-1.5 bg-yellow-600 hover:bg-yellow-500 text-white text-xs rounded-lg font-bold">カノン</button>
+        <button onclick="loadPreset('blues')" class="px-3 py-1.5 bg-blue-700 hover:bg-blue-600 text-white text-xs rounded-lg font-bold">12バー・ブルース</button>
+        <button onclick="loadPreset('pachelbel')" class="px-3 py-1.5 bg-green-700 hover:bg-green-600 text-white text-xs rounded-lg font-bold">4-5-3-6進行</button>
+        <button onclick="loadPreset('royal')" class="px-3 py-1.5 bg-purple-700 hover:bg-purple-600 text-white text-xs rounded-lg font-bold">Royal Road</button>
+        <button onclick="loadPreset('jazz_251')" class="px-3 py-1.5 bg-red-700 hover:bg-red-600 text-white text-xs rounded-lg font-bold">ジャズ II-V-I</button>
+        <button onclick="loadPreset('andalusian')" class="px-3 py-1.5 bg-orange-700 hover:bg-orange-600 text-white text-xs rounded-lg font-bold">アンダルシア</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- コード進行入力 -->
+  <div class="bg-gray-800 rounded-2xl p-4 mb-4">
+    <div class="text-xs text-gray-400 mb-2">コード進行（ローマ数字でクリック編集 / 最大8コード）</div>
+    <div id="chordSlots" class="flex flex-wrap gap-2 mb-3"></div>
+    <div class="flex gap-2">
+      <button onclick="playProgression()" id="playBtn" class="px-6 py-2 bg-yellow-500 hover:bg-yellow-400 text-gray-900 font-bold rounded-xl text-sm">▶ 再生</button>
+      <button onclick="stopPlayback()" class="px-4 py-2 bg-gray-600 hover:bg-gray-500 text-white rounded-xl text-sm">⏹ 停止</button>
+      <button onclick="clearProgression()" class="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-gray-300 rounded-xl text-sm">クリア</button>
+    </div>
+  </div>
+
+  <!-- スケール上のコード選択 -->
+  <div class="bg-gray-800 rounded-2xl p-4 mb-4">
+    <div class="text-xs text-gray-400 mb-2">スケール上のコード（クリックで追加）</div>
+    <div id="scaleChords" class="flex flex-wrap gap-2"></div>
+  </div>
+
+  <!-- ピアノロール Canvas -->
+  <div class="bg-gray-800 rounded-2xl p-4 mb-4">
+    <div class="text-xs text-gray-400 mb-2">ピアノロール表示</div>
+    <canvas id="pianoRoll" width="700" height="200" class="w-full rounded-lg"></canvas>
+  </div>
+
+  <!-- ピアノキーボード表示 -->
+  <div class="bg-gray-800 rounded-2xl p-4">
+    <div class="text-xs text-gray-400 mb-2">現在のコード — ピアノキーボード</div>
+    <canvas id="pianoKeys" width="700" height="80" class="w-full rounded-lg"></canvas>
+  </div>
+</div>
+
+<script>
+function escapeHtml(str) {
+  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+let audioCtx = null;
+let progression = [];
+let tempo = 90;
+let currentPlayingIdx = -1;
+let playbackTimeout = null;
+
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+
+// Scale intervals (semitones from root)
+const SCALE_INTERVALS = {
+  major:      [0,2,4,5,7,9,11],
+  minor:      [0,2,3,5,7,8,10],
+  dorian:     [0,2,3,5,7,9,10],
+  mixolydian: [0,2,4,5,7,9,10]
+};
+
+// Chord types on each degree (major scale)
+const CHORD_TYPES = {
+  major:      ['M','m','m','M','M','m','dim'],
+  minor:      ['m','dim','M','m','m','M','M'],
+  dorian:     ['m','m','M','M','m','dim','M'],
+  mixolydian: ['M','m','dim','M','m','m','M']
+};
+
+const ROMAN = ['I','II','III','IV','V','VI','VII'];
+const ROMAN_LOWER = ['i','ii','iii','iv','v','vi','vii'];
+
+// Presets: array of degree indices (0=I, 1=II, ...)
+const PRESETS = {
+  canon:      [{d:0,t:'M'},{d:4,t:'M'},{d:5,t:'m'},{d:2,t:'m'},{d:3,t:'M'},{d:0,t:'M'},{d:3,t:'M'},{d:4,t:'M'}],
+  blues:      [{d:0,t:'7'},{d:0,t:'7'},{d:0,t:'7'},{d:0,t:'7'},{d:3,t:'7'},{d:3,t:'7'},{d:0,t:'7'},{d:0,t:'7'},{d:4,t:'7'},{d:3,t:'7'},{d:0,t:'7'},{d:4,t:'7'}],
+  pachelbel:  [{d:3,t:'M'},{d:4,t:'M'},{d:2,t:'m'},{d:5,t:'m'}],
+  royal:      [{d:0,t:'M'},{d:6,t:'m'},{d:3,t:'M'},{d:4,t:'M'}],
+  jazz_251:   [{d:1,t:'m7'},{d:4,t:'7'},{d:0,t:'M7'}],
+  andalusian: [{d:5,t:'m'},{d:3,t:'M'},{d:2,t:'M'},{d:1,t:'M'}]
+};
+
+function getKeyRoot() {
+  const key = document.getElementById('keySelect').value;
+  return NOTE_NAMES.indexOf(key);
+}
+
+function getScaleNotes() {
+  const root = getKeyRoot();
+  const scale = document.getElementById('scaleSelect').value;
+  return SCALE_INTERVALS[scale].map(i => (root + i) % 12);
+}
+
+function midiToFreq(midi) {
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+function getChordNotes(degreeIdx, type, octave=4) {
+  const scaleNotes = getScaleNotes();
+  const root = scaleNotes[degreeIdx % scaleNotes.length];
+  const rootMidi = 60 + root + (octave-4)*12; // C4=60
+  let intervals;
+  if (type === 'M') intervals = [0,4,7];
+  else if (type === 'm') intervals = [0,3,7];
+  else if (type === 'dim') intervals = [0,3,6];
+  else if (type === '7') intervals = [0,4,7,10];
+  else if (type === 'm7') intervals = [0,3,7,10];
+  else if (type === 'M7') intervals = [0,4,7,11];
+  else intervals = [0,4,7];
+  return intervals.map(i => rootMidi + i);
+}
+
+function getChordName(degreeIdx, type) {
+  const scaleNotes = getScaleNotes();
+  const root = scaleNotes[degreeIdx % scaleNotes.length];
+  let name = NOTE_NAMES[root];
+  if (type === 'm') name += 'm';
+  else if (type === 'dim') name += 'dim';
+  else if (type === '7') name += '7';
+  else if (type === 'm7') name += 'm7';
+  else if (type === 'M7') name += 'Maj7';
+  const scale = document.getElementById('scaleSelect').value;
+  const chordTypes = CHORD_TYPES[scale] || CHORD_TYPES.major;
+  const romanIdx = degreeIdx % 7;
+  const roman = (type === 'm' || type === 'dim' || type === 'm7') ? ROMAN_LOWER[romanIdx] : ROMAN[romanIdx];
+  return { roman, name };
+}
+
+function updateChords() {
+  renderScaleChords();
+  renderProgression();
+  drawPianoRoll();
+  drawPianoKeys();
+}
+
+function renderScaleChords() {
+  const scale = document.getElementById('scaleSelect').value;
+  const chordTypes = CHORD_TYPES[scale] || CHORD_TYPES.major;
+  const scaleChords = document.getElementById('scaleChords');
+  scaleChords.innerHTML = '';
+  for (let i = 0; i < 7; i++) {
+    const t = chordTypes[i];
+    const { roman, name } = getChordName(i, t);
+    const btn = document.createElement('button');
+    btn.className = `px-4 py-2 rounded-xl text-sm font-bold border-2 transition ${t === 'M' ? 'bg-yellow-700 border-yellow-500 hover:bg-yellow-600' : t === 'm' ? 'bg-blue-800 border-blue-500 hover:bg-blue-700' : 'bg-gray-700 border-gray-500 hover:bg-gray-600'} text-white`;
+    btn.innerHTML = `<div class="text-lg">${escapeHtml(roman)}</div><div class="text-xs opacity-70">${escapeHtml(name)}</div>`;
+    btn.addEventListener('click', () => addChord(i, t));
+    scaleChords.appendChild(btn);
+  }
+}
+
+function addChord(degreeIdx, type) {
+  if (progression.length >= 12) return;
+  progression.push({ d: degreeIdx, t: type });
+  renderProgression();
+  drawPianoRoll();
+}
+
+function clearProgression() {
+  progression = [];
+  renderProgression();
+  drawPianoRoll();
+}
+
+function renderProgression() {
+  const slots = document.getElementById('chordSlots');
+  slots.innerHTML = '';
+  if (progression.length === 0) {
+    const hint = document.createElement('div');
+    hint.className = 'text-gray-500 text-sm py-2';
+    hint.textContent = '下のスケールコードをクリックして追加';
+    slots.appendChild(hint);
+    return;
+  }
+  progression.forEach((chord, idx) => {
+    const { roman, name } = getChordName(chord.d, chord.t);
+    const div = document.createElement('div');
+    div.className = `relative px-4 py-3 rounded-xl text-center cursor-pointer border-2 transition min-w-16 ${idx === currentPlayingIdx ? 'border-yellow-300 bg-yellow-700' : 'border-gray-600 bg-gray-700 hover:border-gray-400'}`;
+    div.innerHTML = `
+      <div class="text-lg font-bold">${escapeHtml(roman)}</div>
+      <div class="text-xs text-gray-300">${escapeHtml(name)}</div>
+      <button onclick="removeChord(${idx})" class="absolute -top-1 -right-1 w-5 h-5 bg-red-600 hover:bg-red-500 rounded-full text-xs leading-5 text-center">×</button>
+    `;
+    slots.appendChild(div);
+  });
+}
+
+function removeChord(idx) {
+  progression.splice(idx, 1);
+  renderProgression();
+  drawPianoRoll();
+}
+
+function loadPreset(name) {
+  progression = [...PRESETS[name]];
+  renderProgression();
+  drawPianoRoll();
+}
+
+function updateTempo() {
+  tempo = parseInt(document.getElementById('tempoRange').value);
+  document.getElementById('tempoLabel').textContent = tempo + ' BPM';
+}
+
+function initAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+function playChord(notes, duration, when) {
+  const waveType = document.getElementById('waveform').value;
+  notes.forEach(midi => {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = waveType;
+    osc.frequency.value = midiToFreq(midi);
+    gain.gain.setValueAtTime(0.2, when);
+    gain.gain.exponentialRampToValueAtTime(0.001, when + duration * 0.9);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(when);
+    osc.stop(when + duration);
+  });
+}
+
+let isPlaying = false;
+
+function playProgression() {
+  if (progression.length === 0) return;
+  initAudio();
+  stopPlayback();
+  isPlaying = true;
+  document.getElementById('playBtn').textContent = '⏸ 再生中...';
+
+  const beatDuration = 60 / tempo;
+  const chordDuration = beatDuration * 2;
+  let time = audioCtx.currentTime + 0.1;
+
+  progression.forEach((chord, idx) => {
+    const notes = getChordNotes(chord.d, chord.t);
+    playChord(notes, chordDuration, time);
+
+    // Highlight
+    const offset = time - audioCtx.currentTime;
+    setTimeout(() => {
+      if (!isPlaying) return;
+      currentPlayingIdx = idx;
+      renderProgression();
+      drawPianoKeys(notes);
+    }, offset * 1000);
+
+    time += chordDuration;
+  });
+
+  // Reset after playing
+  const totalDuration = (time - audioCtx.currentTime) * 1000;
+  playbackTimeout = setTimeout(() => {
+    isPlaying = false;
+    currentPlayingIdx = -1;
+    document.getElementById('playBtn').textContent = '▶ 再生';
+    renderProgression();
+    drawPianoKeys();
+  }, totalDuration);
+}
+
+function stopPlayback() {
+  isPlaying = false;
+  if (playbackTimeout) clearTimeout(playbackTimeout);
+  currentPlayingIdx = -1;
+  document.getElementById('playBtn').textContent = '▶ 再生';
+  renderProgression();
+  drawPianoKeys();
+}
+
+function drawPianoRoll() {
+  const canvas = document.getElementById('pianoRoll');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  // Background
+  ctx.fillStyle = '#111827';
+  ctx.fillRect(0, 0, W, H);
+
+  if (progression.length === 0) {
+    ctx.fillStyle = '#4b5563';
+    ctx.font = '14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('コードを追加するとピアノロールが表示されます', W/2, H/2);
+    return;
+  }
+
+  const chordW = W / progression.length;
+  const minNote = 48, maxNote = 84;
+  const noteRange = maxNote - minNote;
+
+  // Grid lines
+  for (let n = minNote; n <= maxNote; n++) {
+    const noteName = NOTE_NAMES[n % 12];
+    const isBlack = ['C#','D#','F#','G#','A#'].includes(noteName);
+    const y = H - ((n - minNote) / noteRange) * H;
+    if (!isBlack) {
+      ctx.strokeStyle = '#1f2937';
+      ctx.lineWidth = 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+    // C label
+    if (noteName === 'C') {
+      ctx.fillStyle = '#374151';
+      ctx.font = '9px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('C' + Math.floor(n/12-1), 2, y - 1);
+    }
+  }
+
+  // Chords
+  progression.forEach((chord, idx) => {
+    const notes = getChordNotes(chord.d, chord.t, 4);
+    const { roman, name } = getChordName(chord.d, chord.t);
+    const x = idx * chordW;
+    const isActive = idx === currentPlayingIdx;
+
+    // Chord label
+    ctx.fillStyle = isActive ? '#fbbf24' : '#6b7280';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(roman, x + chordW/2, 14);
+
+    notes.forEach(midi => {
+      if (midi < minNote || midi > maxNote) return;
+      const y = H - ((midi - minNote) / noteRange) * H;
+      const noteH = H / noteRange;
+      ctx.fillStyle = isActive ? '#fbbf24' : '#3b82f6';
+      ctx.fillRect(x + 2, y - noteH/2, chordW - 4, noteH - 1);
+    });
+  });
+}
+
+function drawPianoKeys(highlightNotes=[]) {
+  const canvas = document.getElementById('pianoKeys');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  // Draw 2 octaves (C3 to B4)
+  const startMidi = 48; // C3
+  const octaves = 3;
+  const whiteKeys = octaves * 7;
+  const whiteW = W / whiteKeys;
+  const blackW = whiteW * 0.6;
+  const blackH = H * 0.6;
+
+  const WHITE_PATTERN = [0,2,4,5,7,9,11];
+  const BLACK_OFFSETS = [1,3,-1,6,8,10,-1]; // semitone offsets, -1=none
+
+  // Draw white keys
+  for (let o = 0; o < octaves; o++) {
+    WHITE_PATTERN.forEach((semi, i) => {
+      const midi = startMidi + o*12 + semi;
+      const x = (o*7 + i) * whiteW;
+      const isHit = highlightNotes.includes(midi);
+      ctx.fillStyle = isHit ? '#fbbf24' : 'white';
+      ctx.fillRect(x+1, 0, whiteW-2, H-1);
+      ctx.strokeStyle = '#374151';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x+1, 0, whiteW-2, H-1);
+      if (semi === 0) {
+        ctx.fillStyle = '#374151';
+        ctx.font = `${whiteW*0.4}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText('C'+(Math.floor(midi/12)-1), x + whiteW/2, H - 3);
+      }
+    });
+  }
+
+  // Draw black keys
+  for (let o = 0; o < octaves; o++) {
+    BLACK_OFFSETS.forEach((semi, i) => {
+      if (semi < 0) return;
+      const midi = startMidi + o*12 + semi;
+      const x = (o*7 + i) * whiteW + whiteW - blackW/2;
+      const isHit = highlightNotes.includes(midi);
+      ctx.fillStyle = isHit ? '#f59e0b' : '#111827';
+      ctx.fillRect(x, 0, blackW, blackH);
+    });
+  }
+}
+
+// Init
+updateChords();
+loadPreset('canon');
+drawPianoRoll();
+drawPianoKeys();
+</script>
+</body>
+</html>
